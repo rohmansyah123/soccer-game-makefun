@@ -23,6 +23,7 @@ import {
   EVENT_FULLTIME,
   EVENT_GOAL,
   EVENT_KICK,
+  EVENT_PENALTY,
   EVENT_POST,
   EVENT_SAVE,
   EVENT_TACKLE,
@@ -59,7 +60,7 @@ const world = createWorld(createRandom(seed));
 const renderer = createRenderer(canvas);
 const sound = createSound();
 
-window.__soccer = { state: world.state, screen: SCREEN_TITLE, version: 2, cup: null };
+window.__soccer = { state: world.state, screen: SCREEN_TITLE, version: 3, cup: null, world };
 
 function readBest() {
   try {
@@ -195,18 +196,35 @@ function runGame() {
     if (mode !== 'cup' && world.state.score[0] > world.state.score[1]) saveBest(line);
     if (mode === 'cup' && cup) {
       // The bracket scores by its own home/away: map the world's score onto the fixture.
+      // A shootout brings its own score — the 90-minute draw is not what the bracket shows.
       const current = cup.current;
       const fixture = current?.fixture;
-      const homeScore = fixture && fixture.home === playerClub ? world.state.score[0] : world.state.score[1];
-      const awayScore = fixture && fixture.home === playerClub ? world.state.score[1] : world.state.score[0];
-      const outcome = current ? cup.recordMatch(current.roundIndex, homeScore, awayScore) : 'eliminated';
+      const shootout = world.state.shootout;
+      let homeScore;
+      let awayScore;
+      let decidedByPens = false;
+      if (shootout) {
+        // The shootout scores are the match's home/away (team 0 is always the player's
+        // club); the fixture's home/away can be the other way round, so map them.
+        const matchHome = shootout.homeScore;
+        const matchAway = shootout.awayScore;
+        homeScore = fixture && fixture.home === playerClub ? matchHome : matchAway;
+        awayScore = fixture && fixture.home === playerClub ? matchAway : matchHome;
+        decidedByPens = true;
+      } else {
+        homeScore = fixture && fixture.home === playerClub ? world.state.score[0] : world.state.score[1];
+        awayScore = fixture && fixture.home === playerClub ? world.state.score[1] : world.state.score[0];
+      }
+      const outcome = current ? cup.recordMatch(current.roundIndex, homeScore, awayScore, decidedByPens) : 'eliminated';
       cupRecord = cup.recordLine();
       window.__soccer.cup = cup;
       cupMessage =
         outcome === 'champion'
           ? `${CLUBS[playerClub].name} are Monsoon Cup champions!`
           : outcome === 'advanced'
-            ? `${CLUBS[playerClub].name} go through!`
+            ? decidedByPens
+              ? `${CLUBS[playerClub].name} go through on penalties!`
+              : `${CLUBS[playerClub].name} go through!`
             : outcome === 'replay'
               ? `A draw — the tie goes to a replay.`
               : `${CLUBS[playerClub].name} are out of the Monsoon Cup.`;
@@ -224,6 +242,13 @@ function runGame() {
     }
     if (events & EVENT_WIND) {
       announce(world.state.windToast.text);
+    }
+    if (events & EVENT_PENALTY) {
+      if (world.state.penalties?.lastGoal) {
+        sound.goalCheer();
+        sound.crowdSwell();
+      }
+      if (world.state.penaltyMessage) announce(world.state.penaltyMessage);
     }
     if (events & EVENT_KICK) sound.kick(1);
     if (events & EVENT_TACKLE) sound.tackle();

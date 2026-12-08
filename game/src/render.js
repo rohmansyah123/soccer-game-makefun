@@ -6,7 +6,7 @@
 
 import { BALL, CLUBS, FIELD, GROUND, PALETTE, TEAMS, WIND_DIRECTIONS, WIND_STRENGTHS } from './config.js';
 import { createRandom } from './random.js';
-import { PHASE_FULLTIME, PHASE_GOAL, PHASE_KICKOFF, PHASE_SETPIECE } from './world.js';
+import { PHASE_FULLTIME, PHASE_GOAL, PHASE_KICKOFF, PHASE_PENALTIES, PHASE_SETPIECE } from './world.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -309,14 +309,18 @@ export function createRenderer(canvas) {
 
   function drawPlayers(state, now) {
     const ball = state.ball;
+    // A shootout is a duel: only the taker and the keeper are on the pitch.
+    const visible = state.phase === PHASE_PENALTIES && state.penalties
+      ? state.players.filter((p) => p === state.penalties.taker || p === state.penalties.keeper)
+      : state.players;
     // Shadows first, then bodies, so nobody is hidden by a shadow.
-    for (const player of state.players) {
+    for (const player of visible) {
       ctx.fillStyle = PALETTE.shadow;
       ctx.beginPath();
       ctx.ellipse(player.x + 3, player.y + 9, 13, 5, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-    for (const player of state.players) {
+    for (const player of visible) {
       const team = TEAMS[player.team];
       const isControlled = state.controlled === player;
       const hasBall = ball.owner === player;
@@ -381,6 +385,16 @@ export function createRenderer(canvas) {
         ctx.arc(player.x, player.y, 16, 0, Math.PI * 2);
         ctx.stroke();
       }
+      // First name above the head: all 40 players are named, and the name is the
+      // proof — a white label with a dark outline, small enough not to crowd the pitch.
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.strokeText(player.name.split(' ')[0], player.x, player.y - 24);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(player.name.split(' ')[0], player.x, player.y - 24);
     }
   }
 
@@ -427,6 +441,43 @@ export function createRenderer(canvas) {
     }
   }
 
+  /** Confetti thrown on a goal: small coloured pieces tumbling over the pitch. */
+  function drawConfetti(state) {
+    for (const piece of state.confetti) {
+      ctx.save();
+      ctx.translate(piece.x, piece.y);
+      ctx.rotate(piece.rot);
+      ctx.fillStyle = piece.color;
+      ctx.globalAlpha = 0.95;
+      ctx.fillRect(-piece.size / 2, -piece.size / 4, piece.size, piece.size / 2);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** The commentary ticker: the last three lines, newest at the bottom, fading with age. */
+  function drawTicker(state) {
+    const lines = state.commentary;
+    if (!lines.length) return;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    // Newest line sits just above the help line; older lines stack above it.
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      const y = FIELD.height - 34 - (lines.length - 1 - i) * 22;
+      const alpha = line.age < 10 ? 1 : Math.max(0.3, 1 - (line.age - 10) / 30);
+      ctx.globalAlpha = alpha;
+      ctx.font = '13px system-ui, sans-serif';
+      const w = ctx.measureText(line.text).width + 22;
+      ctx.fillStyle = 'rgba(8, 20, 13, 0.85)';
+      roundRect(ctx, 24, y - 11, Math.min(w, FIELD.width - 48), 22, 11);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.gold;
+      ctx.fillText(`▶ ${line.text}`, 34, y + 1);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function drawScoreboard(world, screen) {
     const state = world.state;
     const minute = world.matchMinute();
@@ -456,7 +507,7 @@ export function createRenderer(canvas) {
     // Clock sits under the score, small.
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '12px system-ui, sans-serif';
-    const phaseLabel = state.phase === 'fulltime' ? 'Full time' : state.phase === 'goal' ? 'Goal!' : state.phase === 'setpiece' ? state.setPiece?.type ?? '' : state.phase === 'kickoff' ? 'Kick-off' : `${minute}'  ·  Harbor Cup`;
+    const phaseLabel = state.phase === 'fulltime' ? 'Full time' : state.phase === 'goal' ? 'Goal!' : state.phase === 'penalties' ? 'Penalties' : state.phase === 'setpiece' ? state.setPiece?.type ?? '' : state.phase === 'kickoff' ? 'Kick-off' : `${minute}'  ·  Harbor Cup`;
     ctx.fillText(phaseLabel, x + w / 2, y + 50);
     // The wind pill, under the scoreboard: how hard the harbour wind blows, and where.
     const wind = state.wind;
@@ -506,7 +557,7 @@ export function createRenderer(canvas) {
       ctx.textAlign = 'center';
       ctx.fillText(youText, youX + youW / 2, y + 16);
     }
-    if (screen === SCREEN_PLAY) {
+    if (screen === SCREEN_PLAY && state.phase !== PHASE_PENALTIES) {
       ctx.fillStyle = PALETTE.muted;
       ctx.font = '13px system-ui, sans-serif';
       ctx.textAlign = 'left';
@@ -514,16 +565,18 @@ export function createRenderer(canvas) {
     }
   }
 
-  function drawBanner(text, subtext, color) {
+  /** A big centre banner; an optional second line (the wind note on a goal) grows it. */
+  function drawBanner(text, subtext, color, subtext2) {
     const w = 620;
+    const h = subtext2 ? 118 : 96;
     const x = (FIELD.width - w) / 2;
     const y = FIELD.centreY - 64;
     ctx.fillStyle = 'rgba(8, 20, 13, 0.88)';
-    roundRect(ctx, x, y, w, 96, 14);
+    roundRect(ctx, x, y, w, h, 14);
     ctx.fill();
     ctx.strokeStyle = color;
     ctx.lineWidth = 3;
-    roundRect(ctx, x, y, w, 96, 14);
+    roundRect(ctx, x, y, w, h, 14);
     ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -536,6 +589,11 @@ export function createRenderer(canvas) {
       ctx.fillStyle = PALETTE.text;
       ctx.font = '20px system-ui, sans-serif';
       ctx.fillText(short, FIELD.width / 2, y + 76);
+    }
+    if (subtext2) {
+      ctx.fillStyle = PALETTE.gold;
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.fillText(subtext2, FIELD.width / 2, y + 100);
     }
   }
 
@@ -657,7 +715,8 @@ export function createRenderer(canvas) {
         ctx.fillText(away.short, x + 16, y + 42);
         ctx.fillStyle = PALETTE.text;
         ctx.textAlign = 'right';
-        ctx.fillText(fixture.played ? String(fixture.homeScore) : '–', x + colW - 16, y + 20);
+        const penMark = fixture.penalties ? ' (p)' : '';
+        ctx.fillText(fixture.played ? `${fixture.homeScore}${penMark}` : '–', x + colW - 16, y + 20);
         ctx.fillText(fixture.played ? String(fixture.awayScore) : '–', x + colW - 16, y + 42);
       });
     });
@@ -705,11 +764,75 @@ export function createRenderer(canvas) {
     const away = state.score[1];
     const possTotal = Math.max(1, state.stats.possession[0] + state.stats.possession[1]);
     const possHome = Math.round((state.stats.possession[0] / possTotal) * 100);
-    drawPanel('FULL TIME', [
+    const lines = [
       `${TEAMS[0].name} ${home}  –  ${away} ${TEAMS[1].name}`,
       world.resultText(),
       `Shots ${state.stats.shots[0]} – ${state.stats.shots[1]}    ·    Passes ${state.stats.passes[0]} – ${state.stats.passes[1]}    ·    Possession ${possHome}% – ${100 - possHome}%`,
-    ], state.mode === 'cup' ? 'Press Enter to see the Monsoon Cup bracket' : 'Press Enter to play again');
+    ];
+    if (state.scorers.length) {
+      lines.push(`Goals: ${state.scorers.map((s) => `${s.name} ${s.minute}'`).join('  ·  ')}`);
+    }
+    if (state.shootout) {
+      lines.push(`Shootout: ${TEAMS[0].short} ${state.shootout.homeScore} – ${state.shootout.awayScore} ${TEAMS[1].short}`);
+    }
+    drawPanel('FULL TIME', lines, state.mode === 'cup' ? 'Press Enter to see the Monsoon Cup bracket' : 'Press Enter to play again');
+  }
+
+  /** The penalty shootout overlay: the score, the kick in progress, the aim crosshair. */
+  function drawPenaltyScreen(state) {
+    const pen = state.penalties;
+    if (!pen) return;
+    const w = 520;
+    const x = (FIELD.width - w) / 2;
+    const y = 118;
+    ctx.fillStyle = 'rgba(8, 20, 13, 0.9)';
+    roundRect(ctx, x, y, w, 96, 12);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.gold;
+    ctx.lineWidth = 2;
+    roundRect(ctx, x, y, w, 96, 12);
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.fillText('PENALTY SHOOTOUT', FIELD.width / 2, y + 24);
+    ctx.fillStyle = PALETTE.text;
+    ctx.font = 'bold 26px system-ui, sans-serif';
+    ctx.fillText(`${TEAMS[0].short} ${pen.score[0]}  –  ${pen.score[1]} ${TEAMS[1].short}`, FIELD.width / 2, y + 56);
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.fillText(pen.message, FIELD.width / 2, y + 82);
+    // The wind matters here too: a gale can bend a penalty wide.
+    if (state.wind.strength >= 2) {
+      ctx.fillStyle = PALETTE.gold;
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.fillText(`Wind ${WIND_STRENGTHS[state.wind.strength]} — aim against it`, FIELD.width / 2, y + 108);
+    }
+    // The aim crosshair, while the human lines one up.
+    if (pen.stage === 'aim' && pen.taker && pen.taker.team === 0) {
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pen.aim.x, pen.aim.y, 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(pen.aim.x - 18, pen.aim.y);
+      ctx.lineTo(pen.aim.x + 18, pen.aim.y);
+      ctx.moveTo(pen.aim.x, pen.aim.y - 18);
+      ctx.lineTo(pen.aim.x, pen.aim.y + 18);
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.muted;
+      ctx.font = '13px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('WASD aim · Space shoot · Click the mouth to place it', 24, FIELD.height - 18);
+    }
+    // The result of the kick just taken, big in the middle.
+    if (pen.stage === 'result') {
+      const banner = { goal: 'GOAL!', saved: 'SAVED!', miss: 'WIDE!', post: 'OFF THE POST!' }[pen.lastResult] ?? '';
+      const color = pen.lastResult === 'goal' ? PALETTE.gold : PALETTE.text;
+      drawBanner(banner, pen.message, color);
+    }
   }
 
   function draw(state, world, screen, best, now, extra = {}) {
@@ -718,9 +841,12 @@ export function createRenderer(canvas) {
     drawPitch();
     drawGoals();
     drawCornerFlags(state, now);
-    drawWeather(state, now);
-    drawPlayers(state, now);
-    drawBall(state);
+    // The bracket is a board, not a match: no players, ball or rain behind it.
+    const showMatch = screen !== SCREEN_BRACKET;
+    if (showMatch) drawWeather(state, now);
+    if (showMatch) drawPlayers(state, now);
+    if (showMatch) drawBall(state);
+    if (state.phase === PHASE_GOAL) drawConfetti(state);
     if (screen === SCREEN_TITLE) {
       drawTitle(best, extra.cupRecord);
     } else if (screen === SCREEN_MODE || screen === SCREEN_TEAM || screen === SCREEN_GROUND) {
@@ -730,9 +856,11 @@ export function createRenderer(canvas) {
       if (extra.cup) drawBracketScreen(extra.cup, extra.cupMessage);
     } else {
       drawScoreboard(world, screen);
+      if (screen === SCREEN_PLAY) drawTicker(state);
+      if (state.phase === PHASE_PENALTIES) drawPenaltyScreen(state);
     }
     if (state.phase === PHASE_GOAL && screen !== SCREEN_OVER) {
-      drawBanner('GOAL!', state.goalMessage, PALETTE.gold);
+      drawBanner('GOOOL!', state.goalMessage, PALETTE.gold, state.goalWindNote || undefined);
     } else if (state.phase === PHASE_SETPIECE && state.setPiece) {
       const label = { 'throw-in': 'Throw-in', 'goal kick': 'Goal kick', corner: 'Corner' }[state.setPiece.type] ?? state.setPiece.type;
       drawBanner(label, `${TEAMS[state.setPiece.team].name} to take it`, PALETTE.text);

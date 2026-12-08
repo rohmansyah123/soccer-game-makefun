@@ -1,7 +1,7 @@
 // The Monsoon Cup: an 8-club knockout bracket — quarter-finals, semi-finals, the final.
 // The player's club plays its ties for real; every other tie is simulated with the same
 // seeded random the match uses, so a cup run is repeatable from its seed. A drawn tie is
-// replayed, never decided by a coin toss in the dark.
+// decided by a penalty shootout, never by a coin toss in the dark.
 //
 // Records (titles, best run, goals) are kept in localStorage between visits.
 
@@ -94,9 +94,11 @@ export function createCup(playerClubId, random) {
     /**
      * Record the player's tie at `roundIndex`. A win advances the bracket (the rest of
      * the round is simulated and winners are seeded into the next round); a draw means a
-     * replay; a loss ends the run. Returns 'advanced' | 'champion' | 'eliminated' | 'replay'.
+     * replay; a loss ends the run. A tie decided by a shootout arrives with its
+     * shootout score and `decidedByPens`, and is never a replay.
+     * Returns 'advanced' | 'champion' | 'eliminated' | 'replay'.
      */
-    recordMatch(roundIndex, homeScore, awayScore) {
+    recordMatch(roundIndex, homeScore, awayScore, decidedByPens = false) {
       const round = rounds[roundIndex];
       const fixture = round.fixtures.find(
         (f) => !f.played && (f.home === playerClubId || f.away === playerClubId),
@@ -104,6 +106,7 @@ export function createCup(playerClubId, random) {
       if (!fixture) return 'replay';
       fixture.homeScore = homeScore;
       fixture.awayScore = awayScore;
+      fixture.penalties = decidedByPens;
       const playerGoals = fixture.home === playerClubId ? homeScore : awayScore;
       const conceded = fixture.home === playerClubId ? awayScore : homeScore;
       cup.records.played += 1;

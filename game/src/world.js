@@ -22,6 +22,7 @@ import {
   TEAMS,
   WIND_CHANGE_SECONDS,
   WIND_DIRECTIONS,
+  WIND_STRENGTHS,
   setMatchup,
 } from './config.js';
 
@@ -35,6 +36,8 @@ export const EVENT_WHISTLE = 32;
 export const EVENT_SAVE = 64;
 /** The harbour wind has turned: direction and strength changed. */
 export const EVENT_WIND = 128;
+/** A penalty kick in a shootout has been decided. */
+export const EVENT_PENALTY = 256;
 
 /** Wind push on a free ball, px/s^2 per strength level (lofted balls catch more of it). */
 export const WIND_ACCEL = 55;
@@ -44,6 +47,8 @@ export const PHASE_PLAY = 'play';
 export const PHASE_GOAL = 'goal';
 export const PHASE_SETPIECE = 'setpiece';
 export const PHASE_FULLTIME = 'fulltime';
+/** A cup tie level after 90 minutes: decided by a penalty shootout. */
+export const PHASE_PENALTIES = 'penalties';
 
 const PITCH_W = FIELD.right - FIELD.left;
 const PITCH_H = FIELD.bottom - FIELD.top;
@@ -132,6 +137,9 @@ export function createWorld(random) {
     kickoffTeam: 0,
     goalTeam: -1,
     goalMessage: '',
+    // The player who last kicked the ball: a shot flies ownerless, so the goal
+    // credits the shooter, not nobody.
+    lastKicker: null,
     setPiece: null,
     controlled: null,
     stats: {
@@ -149,10 +157,30 @@ export function createWorld(random) {
     windToast: { text: '', timer: 0 },
     // Recent free-ball positions, for the curved trail the renderer draws.
     trail: [],
+    // Match commentary ticker: the last few lines, each with its age in seconds.
+    commentary: [],
+    // Confetti pieces thrown on a goal: {x, y, vx, vy, rot, vr, color, size}.
+    confetti: [],
+    // What the wind did to the last goal, for the celebration banner.
+    goalWindNote: '',
+    // Who scored, and when: {team, name, minute}.
+    scorers: [],
+    // A cup tie level after 90 minutes is decided here: {winner, homeScore, awayScore, line}.
+    shootout: null,
+    // The live shootout, while PHASE_PENALTIES runs; null otherwise.
+    penalties: null,
+    // The last penalty result, for the announcer.
+    penaltyMessage: '',
     // 'quick' | 'cup' | 'golden'; golden goal ends the match on the first goal.
     mode: 'quick',
     goldenGoal: false,
   };
+
+  /** Push a line onto the commentary ticker (newest first, at most three). */
+  function comment(text) {
+    state.commentary.unshift({ text, age: 0 });
+    if (state.commentary.length > 3) state.commentary.length = 3;
+  }
 
   function placeForKickoff(team) {
     for (const player of players) {
@@ -187,17 +215,26 @@ export function createWorld(random) {
     state.kickoffTeam = 0;
     state.goalTeam = -1;
     state.goalMessage = '';
+    state.lastKicker = null;
     state.setPiece = null;
     state.crowd = 0;
     state.goalFlash = 0;
     state.wind = { angle: Math.PI / 2, strength: 1, timer: WIND_CHANGE_SECONDS };
     state.windToast = { text: '', timer: 0 };
     state.trail = [];
+    state.commentary = [];
+    state.confetti = [];
+    state.goalWindNote = '';
+    state.scorers = [];
+    state.shootout = null;
+    state.penalties = null;
+    state.penaltyMessage = '';
     state.stats = { shots: [0, 0], passes: [0, 0], tackles: [0, 0], possession: [0, 0] };
     placeForKickoff(0);
     state.phase = PHASE_KICKOFF;
     state.phaseTimer = KICKOFF_PAUSE;
     state.controlled = players.find((p) => p.team === 0 && p.role === 'FW');
+    comment(`Kick-off! ${TEAMS[0].name} vs ${TEAMS[1].name} — watch the wind.`);
   }
 
   /**
@@ -286,8 +323,34 @@ export function createWorld(random) {
   function onGoal(team) {
     state.score[team] += 1;
     state.goalTeam = team;
-    const scorer = state.ball.owner;
+    const scorer = state.ball.owner ?? state.lastKicker;
     state.goalMessage = scorer ? `GOAL! ${scorer.name} scores for ${TEAMS[team].name}!` : `GOAL! ${TEAMS[team].name} score!`;
+    // What the wind did to this goal: the celebration banner names it.
+    const windNote =
+      state.wind.strength === 3 ? 'The gale bent it in!'
+      : state.wind.strength === 2 ? 'Strong wind bent it in!'
+      : state.wind.strength === 1 ? 'A breeze helped it on its way.'
+      : '';
+    state.goalWindNote = windNote;
+    if (scorer) {
+      state.scorers.push({ team, name: scorer.name, minute: Math.min(90, Math.floor((state.clock / MATCH_SECONDS) * 90) + 1) });
+    }
+    comment(windNote ? `${state.goalMessage} ${windNote}` : state.goalMessage);
+    // Confetti over the pitch: gold, white, both kits, red and green.
+    const confettiColors = ['#f2c94c', '#f2f7f3', TEAMS[0].kit, TEAMS[1].kit, '#e8574b', '#7ee081'];
+    state.confetti = [];
+    for (let i = 0; i < 90; i += 1) {
+      state.confetti.push({
+        x: FIELD.left + random() * (FIELD.right - FIELD.left),
+        y: FIELD.top - 40 - random() * 160,
+        vx: (random() - 0.5) * 36,
+        vy: 55 + random() * 85,
+        rot: random() * Math.PI * 2,
+        vr: (random() - 0.5) * 6,
+        color: confettiColors[Math.floor(random() * confettiColors.length)],
+        size: 4 + random() * 5,
+      });
+    }
     state.phase = PHASE_GOAL;
     state.phaseTimer = GOAL_CELEBRATION;
     state.crowd = 1;
@@ -307,6 +370,7 @@ export function createWorld(random) {
     ball.vz = lift;
     ball.owner = null;
     ball.lastTouch = player.team;
+    state.lastKicker = player;
     player.kickCooldown = 0.25;
     player.facing = dx >= 0 ? 1 : -1;
     player.facingY = dy / length;
@@ -591,7 +655,11 @@ export function createWorld(random) {
     ball.vy *= damp;
     state.trail.push({ x: ball.x, y: ball.y - ball.z * 0.45 });
     if (state.trail.length > 14) state.trail.shift();
-    if (Math.hypot(ball.vx, ball.vy) < 8) {
+    // A ball at rest stays at rest — but only just: the threshold must sit below one
+    // step of wind push (2.75 px/s on the ground, 4.95 lofted, in a gale), or the
+    // wind could never set a still ball rolling and the hook would be a lie for
+    // every loose ball. Friction still bleeds a slow ball to a stop without wind.
+    if (Math.hypot(ball.vx, ball.vy) < 1.5) {
       ball.vx = 0;
       ball.vy = 0;
     }
@@ -676,8 +744,13 @@ export function createWorld(random) {
           ball.vx *= 0.55;
           ball.vy *= 0.55;
           ball.lastTouch = player.team;
-          if (player.isKeeper) events |= EVENT_SAVE;
-          else events |= EVENT_POST;
+          if (player.isKeeper) {
+            events |= EVENT_SAVE;
+            comment(`Saved! ${player.name} dives to deny ${TEAMS[1 - player.team].name}!`);
+          } else {
+            events |= EVENT_POST;
+            comment(`Off the woodwork! ${TEAMS[1 - player.team].name} denied by the post.`);
+          }
           player.kickCooldown = 0.2;
         }
       }
@@ -755,11 +828,289 @@ export function createWorld(random) {
     return events;
   }
 
+  // ---- Penalty shootout: a cup tie level after 90 minutes. ----
+  /** How far the penalty spot sits from the goal line (the spot dot is drawn there). */
+  const PENALTY_SPOT = 108;
+  const PENALTY_FLY_SECONDS = 0.45;
+  const PENALTY_RESULT_SECONDS = 1.3;
+  /** How far the wind drags a penalty, px per strength level. */
+  const PENALTY_WIND_DRAG = 8;
+  /** Who takes the kicks, in order: the forward, the midfielders, the defender. */
+  const PENALTY_TAKERS = [4, 2, 3, 1];
+
+  function penaltyMouth() {
+    return { low: FIELD.centreY - FIELD.goalHalf, high: FIELD.centreY + FIELD.goalHalf };
+  }
+
+  function startPenalties() {
+    state.penalties = {
+      kicks: [],
+      order: [
+        { team: 0 }, { team: 1 }, { team: 0 }, { team: 1 }, { team: 0 },
+        { team: 1 }, { team: 0 }, { team: 1 }, { team: 0 }, { team: 1 },
+      ],
+      current: 0,
+      score: [0, 0],
+      taken: [0, 0],
+      stage: 'aim',
+      timer: 1.0,
+      aim: { x: 0, y: FIELD.centreY },
+      winner: -1,
+      message: '',
+      taker: null,
+      keeper: null,
+      kickRequested: false,
+      lastGoal: false,
+      lastResult: '',
+      ballFrom: { x: 0, y: 0 },
+      ballTo: { x: 0, y: 0 },
+      ballT: 0,
+    };
+    state.shootout = null;
+    state.phase = PHASE_PENALTIES;
+    comment('Full time — level! The tie goes to a penalty shootout.');
+    setupPenaltyKick();
+  }
+
+  function setupPenaltyKick() {
+    const pen = state.penalties;
+    // Sudden death: the order grows a pair at a time while the scores stay level.
+    if (pen.current >= pen.order.length) {
+      pen.order.push({ team: 0 }, { team: 1 });
+    }
+    const kick = pen.order[pen.current];
+    const takerIndex = PENALTY_TAKERS[pen.taken[kick.team] % PENALTY_TAKERS.length];
+    const taker = players.find((p) => p.team === kick.team && p.index === takerIndex);
+    const keeper = players.find((p) => p.team !== kick.team && p.isKeeper);
+    const attackDir = TEAMS[kick.team].attack;
+    const goalX = attackDir === 1 ? FIELD.right : FIELD.left;
+    const spotX = goalX - attackDir * PENALTY_SPOT;
+    pen.taker = taker;
+    pen.keeper = keeper;
+    pen.stage = 'aim';
+    // The human takes their time; the AI kicks shortly. A human who waits 30 seconds
+    // gets an automatic corner-bound kick, so a shootout can never deadlock.
+    pen.timer = kick.team === 0 ? 30 : 0.9;
+    pen.kickRequested = false;
+    pen.lastGoal = false;
+    pen.aim = { x: goalX + attackDir * 8, y: FIELD.centreY };
+    pen.message = `Penalty ${pen.taken[0] + pen.taken[1] + 1} — ${taker.name} (${TEAMS[kick.team].short}) to take it`;
+    // Positions: taker at the spot, keeper on the line, everyone else in formation.
+    if (taker) {
+      taker.x = spotX - attackDir * 22;
+      taker.y = FIELD.centreY;
+      taker.vx = 0;
+      taker.vy = 0;
+      taker.facing = attackDir;
+    }
+    if (keeper) {
+      keeper.x = goalX - attackDir * 12;
+      keeper.y = FIELD.centreY;
+      keeper.vx = 0;
+      keeper.vy = 0;
+      keeper.facing = -attackDir;
+    }
+    for (const player of players) {
+      if (player === taker || player === keeper) continue;
+      const home = homePosition(player, state.ball, 0);
+      player.x = home.x;
+      player.y = home.y;
+      player.vx = 0;
+      player.vy = 0;
+    }
+    state.ball.x = spotX;
+    state.ball.y = FIELD.centreY;
+    state.ball.vx = 0;
+    state.ball.vy = 0;
+    state.ball.z = 0;
+    state.ball.vz = 0;
+    state.ball.owner = null;
+    state.controlled = taker && taker.team === 0 ? taker : keeper;
+  }
+
+  /** An AI taker aims: usually a corner, sometimes down the middle. */
+  function aiPenaltyAim() {
+    const pen = state.penalties;
+    const taker = pen.taker;
+    const attackDir = TEAMS[taker.team].attack;
+    const goalX = attackDir === 1 ? FIELD.right : FIELD.left;
+    const mouth = penaltyMouth();
+    const corner = random() < 0.7;
+    pen.aim = {
+      x: goalX + attackDir * (6 + random() * 14),
+      y: corner
+        ? (random() < 0.5 ? mouth.low + 8 + random() * 12 : mouth.high - 8 - random() * 12)
+        : FIELD.centreY + (random() - 0.5) * 40,
+    };
+  }
+
+  /** Decide the kick at the current aim: goal, save, post or wide. The wind drags the shot. */
+  function takePenaltyKick() {
+    const pen = state.penalties;
+    const taker = pen.taker;
+    if (!taker || pen.stage !== 'aim') return;
+    const attackDir = TEAMS[taker.team].attack;
+    const mouth = penaltyMouth();
+    // The wind drags the shot: a gale can bend a corner-bound penalty wide.
+    const effX = pen.aim.x + Math.cos(state.wind.angle) * state.wind.strength * PENALTY_WIND_DRAG;
+    const effY = pen.aim.y + Math.sin(state.wind.angle) * state.wind.strength * PENALTY_WIND_DRAG;
+    const windWord = state.wind.strength === 3 ? 'The gale bends it! ' : state.wind.strength === 2 ? 'Strong wind bends it! ' : '';
+    let result;
+    let message;
+    const nearPost = Math.min(Math.abs(effY - mouth.low), Math.abs(effY - mouth.high)) < 8;
+    if (effY < mouth.low || effY > mouth.high || random() < 0.04) {
+      result = 'miss';
+      message = `${windWord}${taker.name} blazes it wide!`;
+    } else if (nearPost && random() < 0.35) {
+      result = 'post';
+      message = `Off the post! ${taker.name} is inches away.`;
+    } else {
+      // The keeper dives to one of three zones and reads the taker two times in five;
+      // a corner is harder to reach than one down the middle.
+      const zone = effY < mouth.low + 44 ? 0 : effY > mouth.high - 44 ? 2 : 1;
+      const keeperZone = random() < 0.4 ? zone : Math.floor(random() * 3);
+      const corner = Math.min(Math.abs(effY - mouth.low), Math.abs(effY - mouth.high)) < 22;
+      const saveChance = keeperZone === zone ? (corner ? 0.5 : 0.8) : 0.03;
+      if (random() < saveChance) {
+        result = 'saved';
+        message = `Saved! ${pen.keeper ? pen.keeper.name : 'The keeper'} dives the right way!`;
+      } else {
+        result = 'goal';
+        message = `GOAL! ${taker.name} scores! ${windWord}`;
+      }
+    }
+    pen.kicks.push({ team: taker.team, taker: taker.name, result });
+    pen.taken[taker.team] += 1;
+    if (result === 'goal') pen.score[taker.team] += 1;
+    pen.lastResult = result;
+    pen.lastGoal = result === 'goal';
+    pen.message = message;
+    comment(message);
+    state.penaltyMessage = message;
+    pen.ballFrom = { x: state.ball.x, y: state.ball.y };
+    pen.ballTo = { x: effX, y: effY };
+    pen.ballT = 0;
+    pen.stage = 'fly';
+    pen.timer = PENALTY_FLY_SECONDS;
+    if (result === 'goal') {
+      state.crowd = 1;
+      state.goalFlash = 1;
+    }
+  }
+
+  /** -1 while the shootout is undecided, else the winning team (0 or 1). */
+  function penaltyWinner() {
+    const pen = state.penalties;
+    const [a, b] = pen.taken;
+    const [sa, sb] = pen.score;
+    if (a !== b) return -1; // a round is only decided once both sides have kicked
+    const round = a;
+    if (round < 3) return -1;
+    if (round < 5) {
+      // Early finish: the leader cannot be caught in the kicks that remain.
+      if (sa - sb > 5 - round) return 0;
+      if (sb - sa > 5 - round) return 1;
+      return -1;
+    }
+    // Five rounds each, or sudden death: a difference after a full round decides it.
+    if (sa !== sb) return sa > sb ? 0 : 1;
+    return -1;
+  }
+
+  function stepPenalties(dt, human) {
+    const pen = state.penalties;
+    if (!pen) return EVENT_NONE;
+    if (pen.stage === 'aim') {
+      const taker = pen.taker;
+      const attackDir = TEAMS[taker.team].attack;
+      const goalX = attackDir === 1 ? FIELD.right : FIELD.left;
+      const mouth = penaltyMouth();
+      if (human && taker.team === 0) {
+        // The human aims with WASD/arrows and shoots with Space, or clicks the mouth.
+        const speed = 260;
+        pen.aim.y = clamp(pen.aim.y + (human.move.y || 0) * speed * dt, mouth.low + 6, mouth.high - 6);
+        pen.aim.x = clamp(pen.aim.x + (human.move.x || 0) * attackDir * speed * dt, goalX - 24, goalX + 26);
+        const click = human.click;
+        human.click = null;
+        if (click) {
+          pen.aim.x = clamp(click.x, goalX - 24, goalX + 26);
+          pen.aim.y = clamp(click.y, mouth.low + 6, mouth.high - 6);
+          takePenaltyKick();
+          return EVENT_NONE;
+        }
+        if (human.shoot || pen.kickRequested) {
+          takePenaltyKick();
+          return EVENT_NONE;
+        }
+        pen.timer -= dt;
+        if (pen.timer <= 0) {
+          // The human waited too long: the taker picks a corner and goes.
+          aiPenaltyAim();
+          takePenaltyKick();
+        }
+        return EVENT_NONE;
+      }
+      // An AI taker: a short pause, then a corner-bound shot.
+      pen.timer -= dt;
+      if (pen.timer <= 0) {
+        aiPenaltyAim();
+        takePenaltyKick();
+      }
+      return EVENT_NONE;
+    }
+    if (pen.stage === 'fly') {
+      pen.timer -= dt;
+      pen.ballT = Math.min(1, pen.ballT + dt / PENALTY_FLY_SECONDS);
+      const t = pen.ballT;
+      state.ball.x = pen.ballFrom.x + (pen.ballTo.x - pen.ballFrom.x) * t;
+      state.ball.y = pen.ballFrom.y + (pen.ballTo.y - pen.ballFrom.y) * t;
+      state.ball.z = Math.sin(t * Math.PI) * 14;
+      if (pen.timer <= 0) {
+        state.ball.x = pen.ballTo.x;
+        state.ball.y = pen.ballTo.y;
+        state.ball.z = 0;
+        pen.stage = 'result';
+        pen.timer = PENALTY_RESULT_SECONDS;
+        return EVENT_PENALTY;
+      }
+      return EVENT_NONE;
+    }
+    // Stage 'result': the crowd reads the score, then the next kick — or the shootout ends.
+    pen.timer -= dt;
+    if (pen.timer <= 0) {
+      const winner = penaltyWinner();
+      if (winner !== -1) {
+        pen.winner = winner;
+        state.shootout = {
+          winner,
+          homeScore: pen.score[0],
+          awayScore: pen.score[1],
+          line: `${TEAMS[winner].name} win the shootout ${pen.score[0]}–${pen.score[1]}!`,
+        };
+        state.phase = PHASE_FULLTIME;
+        return EVENT_FULLTIME | EVENT_WHISTLE;
+      }
+      pen.current += 1;
+      setupPenaltyKick();
+    }
+    return EVENT_NONE;
+  }
+
   function step(dt, human) {
     let events = EVENT_NONE;
     state.crowd = Math.max(0, state.crowd - dt * 0.25);
     state.goalFlash = Math.max(0, state.goalFlash - dt * 0.8);
     for (const player of players) player.kickCooldown = Math.max(0, player.kickCooldown - dt);
+    // The ticker ages: lines fade out and drop off after 40 seconds.
+    for (const line of state.commentary) line.age += dt;
+    state.commentary = state.commentary.filter((line) => line.age < 40);
+    // Confetti falls while the crowd celebrates, then clears off the pitch.
+    for (const piece of state.confetti) {
+      piece.x += piece.vx * dt;
+      piece.y += piece.vy * dt;
+      piece.rot += piece.vr * dt;
+    }
+    state.confetti = state.confetti.filter((piece) => piece.y < FIELD.bottom + 30);
 
     if (state.phase === PHASE_FULLTIME) return events;
 
@@ -772,7 +1123,16 @@ export function createWorld(random) {
       }
       if (state.phaseTimer <= 0) {
         // Golden goal: the first goal ends the match on the spot.
-        if (state.goldenGoal || state.clock >= MATCH_SECONDS) {
+        if (state.goldenGoal) {
+          state.phase = PHASE_FULLTIME;
+          return events | EVENT_FULLTIME | EVENT_WHISTLE;
+        }
+        if (state.clock >= MATCH_SECONDS) {
+          // A cup tie level after 90 minutes goes to penalties, not a replay.
+          if (state.mode === 'cup' && state.score[0] === state.score[1]) {
+            startPenalties();
+            return events;
+          }
           state.phase = PHASE_FULLTIME;
           return events | EVENT_FULLTIME | EVENT_WHISTLE;
         }
@@ -796,6 +1156,10 @@ export function createWorld(random) {
       return events;
     }
 
+    if (state.phase === PHASE_PENALTIES) {
+      return stepPenalties(dt, human);
+    }
+
     // PHASE_PLAY
     state.clock += dt;
     state.windToast.timer = Math.max(0, state.windToast.timer - dt);
@@ -812,6 +1176,7 @@ export function createWorld(random) {
       state.wind.strength = strength;
       const label = strength === 0 ? 'Wind drops — calm air' : `Wind turns — now blowing ${dir.label} ${dir.arrow}`;
       state.windToast = { text: label, timer: 3.5 };
+      comment(label + (strength > 0 ? ` · ${WIND_STRENGTHS[strength]}.` : '.'));
       events |= EVENT_WIND;
     }
 
@@ -863,8 +1228,13 @@ export function createWorld(random) {
 
     if (state.clock >= MATCH_SECONDS && state.phase === PHASE_PLAY) {
       state.clock = MATCH_SECONDS;
-      state.phase = PHASE_FULLTIME;
-      events |= EVENT_FULLTIME | EVENT_WHISTLE;
+      // A cup tie level after 90 minutes goes to penalties, not a replay.
+      if (state.mode === 'cup' && state.score[0] === state.score[1]) {
+        startPenalties();
+      } else {
+        state.phase = PHASE_FULLTIME;
+        events |= EVENT_FULLTIME | EVENT_WHISTLE;
+      }
     }
     return events;
   }
@@ -877,6 +1247,14 @@ export function createWorld(random) {
     step,
     configure,
     setWind,
+    /** Aim the current penalty at (x, y) in pitch coordinates; the next kick uses it. */
+    penaltyAim(x, y) {
+      if (state.penalties) state.penalties.aim = { x, y };
+    },
+    /** Take the current penalty now, at the current aim (the play-test drives this). */
+    penaltyKick() {
+      if (state.penalties && state.penalties.stage === 'aim') state.penalties.kickRequested = true;
+    },
     /** The match minute shown on the clock, 1 to 90. */
     matchMinute() {
       return Math.min(90, Math.floor((state.clock / MATCH_SECONDS) * 90) + 1);
@@ -886,7 +1264,8 @@ export function createWorld(random) {
       return `${TEAMS[0].short} ${state.score[0]} - ${state.score[1]} ${TEAMS[1].short}`;
     },
     resultText() {
-      const tie = state.mode === 'cup' ? 'win the cup tie!' : 'win the match!';
+      if (state.shootout) return state.shootout.line;
+      const tie = state.mode === 'cup' ? 'wins the cup tie!' : 'wins the match!';
       if (state.score[0] > state.score[1]) return `${TEAMS[0].name} ${tie}`;
       if (state.score[1] > state.score[0]) return `${TEAMS[1].name} ${tie}`;
       return 'A draw after 90 minutes — honours shared.';
