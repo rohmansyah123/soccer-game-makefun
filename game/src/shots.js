@@ -1,12 +1,16 @@
-// The screenshot scenes behind ?shot=start|play|goal|end. Each one plays the real rules
-// forward from a fresh world for a fixed number of steps, steered by the same autopilot a
-// player would use (chase the ball, pass when pressed, shoot in range), so the frame is what
-// a real match looks like and the same seed always gives the same frame. No scene is posed:
-// the goal shot waits for a real goal, and the end shot plays a whole match to full time.
+// The screenshot scenes behind ?shot=start|play|goal|end|cover|cup. Each one plays the
+// real rules forward from a fresh world for a fixed number of steps, steered by the same
+// autopilot a player would use (chase the ball, pass when pressed, shoot in range), so the
+// frame is what a real match looks like and the same seed always gives the same frame. No
+// scene is posed: the goal shot waits for a real goal, the end shot plays a whole match to
+// full time, and the cover shot plays in a Monsoon Rain gale so the wind pill, the flags
+// and the bent ball trail all show. The cup shot stages a real bracket: the player's
+// quarter-final won 2–1, the rest of the round simulated.
 
 import { MATCH_SECONDS, STEP } from './config.js';
 import { EVENT_FULLTIME, EVENT_GOAL, PHASE_FULLTIME, PHASE_GOAL } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createCup } from './cup.js';
+import { SCREEN_BRACKET, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 const SAMPLE = STEP;
 const START_SECONDS = 1.5;
@@ -66,6 +70,27 @@ function stepAutopilot(world) {
  * return the screen to draw over it and the best result to show.
  */
 export function stageShot(name, world) {
+  if (name === 'cover') {
+    // The cover: Monsoon Rain, a gale blowing east, 24 seconds of open play — the
+    // painted pitch, the wind pill, the streaming flags and a bending ball trail.
+    world.configure({ homeClub: 0, awayClub: 2, groundId: 1, mode: 'quick' });
+    world.setWind(0, 3);
+    for (let index = 0; index < PLAY_SECONDS / SAMPLE; index += 1) stepAutopilot(world);
+    return { screen: SCREEN_PLAY, best: '' };
+  }
+  if (name === 'cup') {
+    // The bracket: the player's quarter-final won 2–1, the other ties simulated.
+    const cup = createCup(0, world.state.random);
+    const current = cup.current;
+    if (current) {
+      const fixture = current.fixture;
+      const homeScore = fixture.home === 0 ? 2 : 1;
+      const awayScore = fixture.home === 0 ? 1 : 2;
+      cup.recordMatch(current.roundIndex, homeScore, awayScore);
+    }
+    world.reset();
+    return { screen: SCREEN_BRACKET, best: '', cup };
+  }
   world.reset();
   if (name !== 'play' && name !== 'goal' && name !== 'end') {
     for (let index = 0; index < START_SECONDS / SAMPLE; index += 1) world.step(SAMPLE, null);

@@ -17,8 +17,12 @@ import {
   NAMES,
   PLAYER,
   SET_PIECE_PAUSE,
+  STATS,
   SURNAMES,
   TEAMS,
+  WIND_CHANGE_SECONDS,
+  WIND_DIRECTIONS,
+  setMatchup,
 } from './config.js';
 
 export const EVENT_NONE = 0;
@@ -29,6 +33,11 @@ export const EVENT_TACKLE = 8;
 export const EVENT_POST = 16;
 export const EVENT_WHISTLE = 32;
 export const EVENT_SAVE = 64;
+/** The harbour wind has turned: direction and strength changed. */
+export const EVENT_WIND = 128;
+
+/** Wind push on a free ball, px/s^2 per strength level (lofted balls catch more of it). */
+export const WIND_ACCEL = 55;
 
 export const PHASE_KICKOFF = 'kickoff';
 export const PHASE_PLAY = 'play';
@@ -79,12 +88,15 @@ function nearestMate(players, team, x, y, exclude = null) {
 function makePlayer(team, index, random) {
   const slot = FORMATION[index];
   const name = `${NAMES[team][index]} ${SURNAMES[team][index]}`;
+  const stats = STATS[team][index] ?? { pace: 1, shooting: 1 };
   return {
     team,
     index,
     role: slot.role,
     isKeeper: slot.role === 'GK',
     name,
+    pace: stats.pace,
+    shooting: stats.shooting,
     number: [1, 4, 8, 10, 9][index],
     x: 0,
     y: 0,
@@ -131,6 +143,15 @@ export function createWorld(random) {
     crowd: 0,
     goalFlash: 0,
     random,
+    // The Monsoon Cup wind: blows toward `angle` at `strength` 0–3, turning every
+    // WIND_CHANGE_SECONDS of open play. `windToast` is the on-screen announcement.
+    wind: { angle: Math.PI / 2, strength: 1, timer: WIND_CHANGE_SECONDS },
+    windToast: { text: '', timer: 0 },
+    // Recent free-ball positions, for the curved trail the renderer draws.
+    trail: [],
+    // 'quick' | 'cup' | 'golden'; golden goal ends the match on the first goal.
+    mode: 'quick',
+    goldenGoal: false,
   };
 
   function placeForKickoff(team) {
@@ -169,11 +190,38 @@ export function createWorld(random) {
     state.setPiece = null;
     state.crowd = 0;
     state.goalFlash = 0;
+    state.wind = { angle: Math.PI / 2, strength: 1, timer: WIND_CHANGE_SECONDS };
+    state.windToast = { text: '', timer: 0 };
+    state.trail = [];
     state.stats = { shots: [0, 0], passes: [0, 0], tackles: [0, 0], possession: [0, 0] };
     placeForKickoff(0);
     state.phase = PHASE_KICKOFF;
     state.phaseTimer = KICKOFF_PAUSE;
     state.controlled = players.find((p) => p.team === 0 && p.role === 'FW');
+  }
+
+  /**
+   * Pick the two clubs, the ground and the mode for the next match, then rebuild the
+   * players from the new clubs and reset. `homeClub`/`awayClub` are club ids from CLUBS,
+   * `groundId` a ground id from GROUNDS, `mode` is 'quick' | 'cup' | 'golden'.
+   */
+  function configure({ homeClub = 0, awayClub = 1, groundId = 0, mode = 'quick' } = {}) {
+    setMatchup(homeClub, awayClub, groundId);
+    state.mode = mode;
+    state.goldenGoal = mode === 'golden';
+    state.players.length = 0;
+    for (let team = 0; team < 2; team += 1) {
+      for (let index = 0; index < 5; index += 1) state.players.push(makePlayer(team, index, random));
+    }
+    reset();
+  }
+
+  /** Force the wind for a staged screenshot: direction index into WIND_DIRECTIONS, strength 0–3. */
+  function setWind(directionIndex, strength) {
+    const dir = WIND_DIRECTIONS[directionIndex] ?? WIND_DIRECTIONS[0];
+    state.wind.angle = dir.angle;
+    state.wind.strength = Math.max(0, Math.min(3, strength));
+    state.wind.timer = WIND_CHANGE_SECONDS;
   }
 
   function goalMouthY() {
@@ -303,7 +351,7 @@ export function createWorld(random) {
     const keeperSide = keeper ? (keeper.y > FIELD.centreY ? 1 : -1) : 0;
     const aimY = FIELD.centreY - keeperSide * (FIELD.goalHalf - 18) + (random() - 0.5) * 44;
     const dist = distance(ball.x, ball.y, goalX, aimY);
-    const power = clamp(BALL.shootSpeed * (0.85 + dist / 1400), 480, BALL.shootSpeed + 120);
+    const power = clamp(BALL.shootSpeed * (0.85 + dist / 1400), 480, BALL.shootSpeed + 120) * player.shooting;
     state.stats.shots[player.team] += 1;
     return kickBall(player, goalX, clamp(aimY, mouth.low + 6, mouth.high - 6), power, 130 + random() * 90);
   }
@@ -343,7 +391,8 @@ export function createWorld(random) {
   }
 
   function playerSpeed(player, sprinting) {
-    const base = player.isKeeper ? PLAYER.keeperSpeed : PLAYER.speed;
+    // A player's pace is real: a fast winger genuinely outruns a slow defender.
+    const base = (player.isKeeper ? PLAYER.keeperSpeed : PLAYER.speed) * (player.pace ?? 1);
     if (!sprinting) return base;
     if (player.stamina <= PLAYER.staminaTiredBelow) return base * 0.92;
     return base * PLAYER.sprintMultiplier;
@@ -520,6 +569,15 @@ export function createWorld(random) {
       ball.vz = 0;
       return EVENT_NONE;
     }
+    // The Monsoon Cup wind bends every free ball: against it a shot falls short, with
+    // it a shot flies long. Lofted balls catch more of it. The trail remembers the bend.
+    const wind = state.wind;
+    if (wind.strength > 0) {
+      const loft = ball.z > 20 ? 1.8 : 1;
+      const push = WIND_ACCEL * wind.strength * loft * dt;
+      ball.vx += Math.cos(wind.angle) * push;
+      ball.vy += Math.sin(wind.angle) * push;
+    }
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
     ball.z += ball.vz * dt;
@@ -531,6 +589,8 @@ export function createWorld(random) {
     const damp = Math.exp(-BALL.friction * dt);
     ball.vx *= damp;
     ball.vy *= damp;
+    state.trail.push({ x: ball.x, y: ball.y - ball.z * 0.45 });
+    if (state.trail.length > 14) state.trail.shift();
     if (Math.hypot(ball.vx, ball.vy) < 8) {
       ball.vx = 0;
       ball.vy = 0;
@@ -711,7 +771,8 @@ export function createWorld(random) {
         movePlayer(player, home.x, home.y, PLAYER.speed * 0.5, dt);
       }
       if (state.phaseTimer <= 0) {
-        if (state.clock >= MATCH_SECONDS) {
+        // Golden goal: the first goal ends the match on the spot.
+        if (state.goldenGoal || state.clock >= MATCH_SECONDS) {
           state.phase = PHASE_FULLTIME;
           return events | EVENT_FULLTIME | EVENT_WHISTLE;
         }
@@ -737,7 +798,22 @@ export function createWorld(random) {
 
     // PHASE_PLAY
     state.clock += dt;
+    state.windToast.timer = Math.max(0, state.windToast.timer - dt);
     if (state.ball.owner) state.stats.possession[state.ball.owner.team] += dt;
+
+    // The harbour wind turns: a new direction and strength, announced on screen.
+    state.wind.timer -= dt;
+    if (state.wind.timer <= 0) {
+      state.wind.timer = WIND_CHANGE_SECONDS;
+      const dir = WIND_DIRECTIONS[Math.floor(random() * WIND_DIRECTIONS.length)];
+      // Strength 1–3, with a calm spell one time in four.
+      const strength = random() < 0.25 ? 0 : 1 + Math.floor(random() * 3);
+      state.wind.angle = dir.angle;
+      state.wind.strength = strength;
+      const label = strength === 0 ? 'Wind drops — calm air' : `Wind turns — now blowing ${dir.label} ${dir.arrow}`;
+      state.windToast = { text: label, timer: 3.5 };
+      events |= EVENT_WIND;
+    }
 
     if (!state.controlled) state.controlled = pickControlled();
     // Re-pick the controlled player when possession changes hands.
@@ -799,6 +875,8 @@ export function createWorld(random) {
     state,
     reset,
     step,
+    configure,
+    setWind,
     /** The match minute shown on the clock, 1 to 90. */
     matchMinute() {
       return Math.min(90, Math.floor((state.clock / MATCH_SECONDS) * 90) + 1);
@@ -808,8 +886,9 @@ export function createWorld(random) {
       return `${TEAMS[0].short} ${state.score[0]} - ${state.score[1]} ${TEAMS[1].short}`;
     },
     resultText() {
-      if (state.score[0] > state.score[1]) return `${TEAMS[0].name} win the Harbor Cup!`;
-      if (state.score[1] > state.score[0]) return `${TEAMS[1].name} win the Harbor Cup!`;
+      const tie = state.mode === 'cup' ? 'win the cup tie!' : 'win the match!';
+      if (state.score[0] > state.score[1]) return `${TEAMS[0].name} ${tie}`;
+      if (state.score[1] > state.score[0]) return `${TEAMS[1].name} ${tie}`;
       return 'A draw after 90 minutes — honours shared.';
     },
   };
