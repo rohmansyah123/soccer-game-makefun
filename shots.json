@@ -1,1 +1,18 @@
-[{"name":"1-cover.jpg","query":"?shot=cover&seed=1"},{"name":"2-goal.jpg","query":"?shot=goal&seed=1"},{"name":"3-cup.jpg","query":"?shot=cup&seed=1"},{"name":"4-end.jpg","query":"?shot=end&seed=1"}]
+[
+  {
+    "name": "1-cover.jpg",
+    "query": "?shot=cover&seed=1"
+  },
+  {
+    "name": "2-goal.jpg",
+    "query": "?shot=goal&seed=1"
+  },
+  {
+    "name": "3-cup.jpg",
+    "query": "?shot=cup&seed=1"
+  },
+  {
+    "name": "4-league.jpg",
+    "query": "?shot=league&seed=1"
+  }
+]

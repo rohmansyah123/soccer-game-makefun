@@ -65,7 +65,7 @@ export const PLAYER = {
   dribbleGap: 17,
 };
 
-// ---- Clubs: 8 harbour clubs, 5 named players each (40 players, all invented) ----
+// ---- Clubs: 12 harbour clubs, 5 named players each (60 players, all invented) ----
 // pace/shooting are multipliers on the base speed and shot power, 0.90–1.15.
 
 export const CLUBS = [
@@ -205,15 +205,84 @@ export const CLUBS = [
       { first: 'Bima', last: 'Aditya', pace: 1.04, shooting: 1.14 },
     ],
   },
+  {
+    id: 8,
+    name: 'Storm Surge FC',
+    short: 'SUR',
+    kit: '#06b6d4',
+    kitTrim: '#ffffff',
+    shorts: '#083344',
+    skin: '#e8b98d',
+    keeperKit: '#f97316',
+    players: [
+      { first: 'Rudi', last: 'Hartono', pace: 1.08, shooting: 1.06 },
+      { first: 'Sigit', last: 'Prasetyo', pace: 1.02, shooting: 1.1 },
+      { first: 'Hendra', last: 'Gunawan', pace: 1.12, shooting: 1.02 },
+      { first: 'Bambang', last: 'Riyanto', pace: 0.98, shooting: 1.08 },
+      { first: 'Joko', last: 'Susilo', pace: 1.06, shooting: 1.12 },
+    ],
+  },
+  {
+    id: 9,
+    name: 'Coral Bay United',
+    short: 'COR',
+    kit: '#fb7185',
+    kitTrim: '#ffffff',
+    shorts: '#4c0519',
+    skin: '#c98d64',
+    keeperKit: '#38b6e8',
+    players: [
+      { first: 'Ayu', last: 'Lestari', pace: 1.1, shooting: 1.08 },
+      { first: 'Sari', last: 'Wulandari', pace: 1.04, shooting: 1.12 },
+      { first: 'Nina', last: 'Kartika', pace: 1.08, shooting: 1.0 },
+      { first: 'Putri', last: 'Ayu', pace: 1.0, shooting: 1.06 },
+      { first: 'Ratna', last: 'Sari', pace: 0.96, shooting: 1.1 },
+    ],
+  },
+  {
+    id: 10,
+    name: 'Dockside Athletic',
+    short: 'DOC',
+    kit: '#f59e0b',
+    kitTrim: '#1d2b00',
+    shorts: '#451a03',
+    skin: '#d9a06b',
+    keeperKit: '#7c5cff',
+    players: [
+      { first: 'Toni', last: 'Haryanto', pace: 1.06, shooting: 1.04 },
+      { first: 'Slamet', last: 'Riyadi', pace: 1.0, shooting: 1.08 },
+      { first: 'Wahyu', last: 'Hidayat', pace: 1.12, shooting: 1.1 },
+      { first: 'Eko', last: 'Saputra', pace: 1.08, shooting: 0.98 },
+      { first: 'Rizal', last: 'Maulana', pace: 1.02, shooting: 1.14 },
+    ],
+  },
+  {
+    id: 11,
+    name: 'Typhoon City',
+    short: 'TYP',
+    kit: '#34d399',
+    kitTrim: '#ffffff',
+    shorts: '#022c22',
+    skin: '#e8b98d',
+    keeperKit: '#e8574b',
+    players: [
+      { first: 'Kevin', last: 'Tan', pace: 1.1, shooting: 1.12 },
+      { first: 'Marco', last: 'Chen', pace: 1.08, shooting: 1.06 },
+      { first: 'Andre', last: 'Lim', pace: 1.04, shooting: 1.1 },
+      { first: 'Daniel', last: 'Ho', pace: 1.0, shooting: 1.02 },
+      { first: 'Jason', last: 'Ong', pace: 1.12, shooting: 1.08 },
+    ],
+  },
 ];
 
-// ---- Grounds: 4 floodlit grounds, each a palette + weather preset ----
+// ---- Grounds: 6 grounds, each a palette + weather preset ----
 
 export const GROUNDS = [
   {
     id: 0,
     name: 'Harbor Night',
     weather: 'clear',
+    floodlit: true,
     tag: 'Calm night under floodlights',
     pitchA: '#2f9e4f',
     pitchB: '#2a8f47',
@@ -225,6 +294,7 @@ export const GROUNDS = [
     id: 1,
     name: 'Monsoon Rain',
     weather: 'rain',
+    floodlit: true,
     tag: 'Rain lashing the pitch, wind at its worst',
     pitchA: '#277a42',
     pitchB: '#226f3b',
@@ -236,6 +306,7 @@ export const GROUNDS = [
     id: 2,
     name: 'Sunset',
     weather: 'clear',
+    floodlit: false,
     tag: 'Golden hour over the harbour',
     pitchA: '#3d9e4f',
     pitchB: '#378f47',
@@ -247,12 +318,37 @@ export const GROUNDS = [
     id: 3,
     name: 'Riverside',
     weather: 'clear',
+    floodlit: false,
     tag: 'Dusk by the river, mist on the touchline',
     pitchA: '#2a8f5a',
     pitchB: '#25804f',
     backdrop: '#0d1a24',
     stand: '#12242f',
     standSeat: '#1c3646',
+  },
+  {
+    id: 4,
+    name: 'Typhoon Night',
+    weather: 'rain',
+    floodlit: true,
+    tag: 'A typhoon rolls in off the sea',
+    pitchA: '#236b3a',
+    pitchB: '#1f6034',
+    backdrop: '#08121c',
+    stand: '#0e1e28',
+    standSeat: '#16303c',
+  },
+  {
+    id: 5,
+    name: 'Coral Dawn',
+    weather: 'clear',
+    floodlit: false,
+    tag: 'First light over the coral bay',
+    pitchA: '#3d9e57',
+    pitchB: '#378f4d',
+    backdrop: '#241a10',
+    stand: '#33270f',
+    standSeat: '#4a3a18',
   },
 ];
 
@@ -320,6 +416,7 @@ export const GROUND = {
   id: 0,
   name: 'Harbor Night',
   weather: 'clear',
+  floodlit: true,
   tag: 'Calm night under floodlights',
 };
 
@@ -361,6 +458,9 @@ export const BEST_KEY = 'harbor-cup-soccer.best';
 
 /** Where Monsoon Cup records (titles, best run, goals) are kept between visits. */
 export const CUP_RECORD_KEY = 'monsoon-cup-soccer.records';
+
+/** Where Monsoon League records (titles, best finish, goals) are kept between visits. */
+export const LEAGUE_RECORD_KEY = 'monsoon-league.records';
 
 /** Pick the two clubs and the ground for a match; updates TEAMS, NAMES, STATS and GROUND. */
 export function setMatchup(homeClubId, awayClubId, groundId) {
@@ -404,6 +504,7 @@ export function setGround(groundId) {
     id: ground.id,
     name: ground.name,
     weather: ground.weather,
+    floodlit: ground.floodlit,
     tag: ground.tag,
   });
   PALETTE.pitchA = ground.pitchA;

@@ -12,6 +12,7 @@ import {
   FIELD,
   FORMATION,
   GOAL_CELEBRATION,
+  GROUND,
   KICKOFF_PAUSE,
   MATCH_SECONDS,
   NAMES,
@@ -171,7 +172,7 @@ export function createWorld(random) {
     penalties: null,
     // The last penalty result, for the announcer.
     penaltyMessage: '',
-    // 'quick' | 'cup' | 'golden'; golden goal ends the match on the first goal.
+    // 'quick' | 'cup' | 'golden' | 'league'; golden goal ends the match on the first goal.
     mode: 'quick',
     goldenGoal: false,
   };
@@ -240,7 +241,7 @@ export function createWorld(random) {
   /**
    * Pick the two clubs, the ground and the mode for the next match, then rebuild the
    * players from the new clubs and reset. `homeClub`/`awayClub` are club ids from CLUBS,
-   * `groundId` a ground id from GROUNDS, `mode` is 'quick' | 'cup' | 'golden'.
+   * `groundId` a ground id from GROUNDS, `mode` is 'quick' | 'cup' | 'golden' | 'league'.
    */
   function configure({ homeClub = 0, awayClub = 1, groundId = 0, mode = 'quick' } = {}) {
     setMatchup(homeClub, awayClub, groundId);
@@ -456,7 +457,9 @@ export function createWorld(random) {
 
   function playerSpeed(player, sprinting) {
     // A player's pace is real: a fast winger genuinely outruns a slow defender.
-    const base = (player.isKeeper ? PLAYER.keeperSpeed : PLAYER.speed) * (player.pace ?? 1);
+    // A wet pitch is heavy underfoot: everyone runs a touch slower in the rain.
+    const wet = GROUND.weather === 'rain' ? 0.97 : 1;
+    const base = (player.isKeeper ? PLAYER.keeperSpeed : PLAYER.speed) * (player.pace ?? 1) * wet;
     if (!sprinting) return base;
     if (player.stamina <= PLAYER.staminaTiredBelow) return base * 0.92;
     return base * PLAYER.sprintMultiplier;
@@ -650,7 +653,9 @@ export function createWorld(random) {
       ball.z = 0;
       ball.vz = 0;
     }
-    const damp = Math.exp(-BALL.friction * dt);
+    // A wet pitch is slippery: in the rain the ball keeps rolling almost twice
+    // as far, so a heavy touch runs away and a through ball skids long.
+    const damp = Math.exp(-BALL.friction * (GROUND.weather === 'rain' ? 0.55 : 1) * dt);
     ball.vx *= damp;
     ball.vy *= damp;
     state.trail.push({ x: ball.x, y: ball.y - ball.z * 0.45 });

@@ -1,7 +1,8 @@
 // Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s
 // steps (several in a slow frame, none in a fast one), sounds answer its events, and the
 // renderer paints what is there. The game moves between screens: title, mode, team,
-// ground, play, paused, full time, and the Monsoon Cup bracket between cup ties.
+// ground, play, paused, full time, the Monsoon Cup bracket between cup ties, and the
+// Monsoon League table between league rounds.
 //
 // ?seed=N fixes the match. ?shot=start|play|goal|end|cover|cup (with &seed=N) stages that
 // scene instead of running the loop, paints it twice and sets window.__shotReady for a
@@ -33,6 +34,7 @@ import {
   createWorld,
 } from './world.js';
 import { createCup } from './cup.js';
+import { createLeague } from './league.js';
 import {
   SCREEN_BRACKET,
   SCREEN_GROUND,
@@ -40,6 +42,7 @@ import {
   SCREEN_OVER,
   SCREEN_PAUSED,
   SCREEN_PLAY,
+  SCREEN_TABLE,
   SCREEN_TEAM,
   SCREEN_TITLE,
   createRenderer,
@@ -60,7 +63,7 @@ const world = createWorld(createRandom(seed));
 const renderer = createRenderer(canvas);
 const sound = createSound();
 
-window.__soccer = { state: world.state, screen: SCREEN_TITLE, version: 3, cup: null, world };
+window.__soccer = { state: world.state, screen: SCREEN_TITLE, version: 4, cup: null, league: null, world };
 
 function readBest() {
   try {
@@ -82,11 +85,15 @@ function runShot(name) {
   const scene = stageShot(name, world);
   window.__soccer.screen = scene.screen;
   window.__soccer.cup = scene.cup ?? null;
+  window.__soccer.league = scene.league ?? null;
   let painted = 0;
   function paint() {
     renderer.draw(world.state, world, scene.screen, scene.best, performance.now(), {
       cup: scene.cup ?? null,
       cupRecord: scene.cup ? scene.cup.recordLine() : '',
+      league: scene.league ?? null,
+      leagueRecord: scene.league ? scene.league.recordLine() : '',
+      leagueMessage: scene.league ? 'Round 1 done — the table is live.' : '',
     });
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
@@ -102,6 +109,9 @@ function runGame() {
   let cup = null;
   let cupRecord = '';
   let cupMessage = '';
+  let league = null;
+  let leagueRecord = '';
+  let leagueMessage = '';
   let accumulator = 0;
   let last = performance.now();
   let lastNav = 0;
@@ -124,11 +134,12 @@ function runGame() {
   function openModeMenu() {
     openMenu(
       'CHOOSE A MODE',
-      'Three ways to play under the floodlights',
+      'Four ways to play under the floodlights',
       [
         'Quick Match — one 90-minute game',
         'Monsoon Cup — 8 clubs, win 3 ties to lift the cup',
         'Golden Goal — first goal wins the match',
+        'Monsoon League — 12 clubs, 5 rounds, live table',
       ],
       'Arrow keys or click to choose · Enter to confirm',
     );
@@ -138,7 +149,7 @@ function runGame() {
   function openTeamMenu() {
     openMenu(
       'CHOOSE YOUR CLUB',
-      '8 harbour clubs, 40 players — pace and shooting are real',
+      '12 harbour clubs, 60 players — pace and shooting are real',
       CLUBS.map((club) => `${club.name}  ·  ${club.short}`),
       'Arrow keys or click to choose · Enter to confirm',
     );
@@ -148,7 +159,7 @@ function runGame() {
   function openGroundMenu() {
     openMenu(
       'CHOOSE A GROUND',
-      'Four floodlit grounds — rain makes the wind bite harder',
+      'Six grounds — rain makes the wind bite harder',
       GROUNDS.map((ground) => `${ground.name} — ${ground.tag}`),
       'Arrow keys or click to choose · Enter to confirm',
     );
@@ -186,6 +197,18 @@ function runGame() {
     const fixture = current.fixture;
     opponentClub = fixture.home === playerClub ? fixture.away : fixture.home;
     cupMessage = `${current.roundIndex === 0 ? 'Quarter-final' : current.roundIndex === 1 ? 'Semi-final' : 'The Final'}: ${CLUBS[playerClub].name} vs ${CLUBS[opponentClub].name}`;
+    startMatch();
+  }
+
+  function startLeagueMatch() {
+    const current = league.current;
+    if (!current) {
+      screen = SCREEN_TITLE;
+      return;
+    }
+    const fixture = current.fixture;
+    opponentClub = fixture.home === playerClub ? fixture.away : fixture.home;
+    leagueMessage = `League · Round ${current.roundIndex + 1} of 5: ${CLUBS[playerClub].name} vs ${CLUBS[opponentClub].name}`;
     startMatch();
   }
 
@@ -228,6 +251,22 @@ function runGame() {
             : outcome === 'replay'
               ? `A draw — the tie goes to a replay.`
               : `${CLUBS[playerClub].name} are out of the Monsoon Cup.`;
+    }
+    if (mode === 'league' && league) {
+      // The table scores by its own home/away: map the world's score onto the fixture.
+      const current = league.current;
+      const fixture = current?.fixture;
+      const homeScore = fixture && fixture.home === playerClub ? world.state.score[0] : world.state.score[1];
+      const awayScore = fixture && fixture.home === playerClub ? world.state.score[1] : world.state.score[0];
+      const outcome = current ? league.recordMatch(current.roundIndex, homeScore, awayScore) : 'done';
+      leagueRecord = league.recordLine();
+      window.__soccer.league = league;
+      leagueMessage =
+        outcome === 'champion'
+          ? `${CLUBS[playerClub].name} are Monsoon League champions!`
+          : outcome === 'done'
+            ? `${CLUBS[playerClub].name} finish the season — check the final table.`
+            : `Round ${current ? current.roundIndex + 1 : ''} done — check the table!`;
     }
     sound.whistle(3);
     announce(`Full time. ${result}`);
@@ -299,7 +338,7 @@ function runGame() {
       const picked = menuInput(now);
       if (picked === 'confirm' || actions & (ACTION_CONFIRM | ACTION_SHOOT | ACTION_PASS)) {
         if (screen === SCREEN_MODE) {
-          mode = ['quick', 'cup', 'golden'][menu.selected];
+          mode = ['quick', 'cup', 'golden', 'league'][menu.selected];
           openTeamMenu();
         } else if (screen === SCREEN_TEAM) {
           playerClub = menu.selected;
@@ -307,6 +346,10 @@ function runGame() {
             cup = createCup(playerClub, createRandom(seed));
             window.__soccer.cup = cup;
             cupRecord = cup.recordLine();
+          } else if (mode === 'league') {
+            league = createLeague(playerClub, createRandom(seed));
+            window.__soccer.league = league;
+            leagueRecord = league.recordLine();
           } else {
             opponentClub = pickOpponent();
           }
@@ -314,12 +357,14 @@ function runGame() {
         } else {
           groundId = menu.selected;
           if (mode === 'cup') startCupTie();
+          else if (mode === 'league') startLeagueMatch();
           else startMatch();
         }
       }
     } else if (screen === SCREEN_OVER) {
       if (actions & (ACTION_CONFIRM | ACTION_SHOOT | ACTION_PASS)) {
         if (mode === 'cup') screen = SCREEN_BRACKET;
+        else if (mode === 'league') screen = SCREEN_TABLE;
         else startMatch();
       }
     } else if (screen === SCREEN_BRACKET) {
@@ -330,6 +375,16 @@ function runGame() {
           screen = SCREEN_TITLE;
         } else {
           startCupTie();
+        }
+      }
+    } else if (screen === SCREEN_TABLE) {
+      if (actions & (ACTION_CONFIRM | ACTION_SHOOT | ACTION_PASS)) {
+        if (!league || league.over) {
+          league = null;
+          window.__soccer.league = null;
+          screen = SCREEN_TITLE;
+        } else {
+          startLeagueMatch();
         }
       }
     } else if (screen === SCREEN_PLAY) {
@@ -387,6 +442,9 @@ function runGame() {
       cup,
       cupRecord,
       cupMessage,
+      league,
+      leagueRecord,
+      leagueMessage,
     });
   }
 

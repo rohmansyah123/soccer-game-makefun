@@ -16,6 +16,7 @@ export const SCREEN_MODE = 'mode';
 export const SCREEN_TEAM = 'team';
 export const SCREEN_GROUND = 'ground';
 export const SCREEN_BRACKET = 'bracket';
+export const SCREEN_TABLE = 'table';
 
 const PITCH_W = FIELD.right - FIELD.left;
 const PITCH_H = FIELD.bottom - FIELD.top;
@@ -142,11 +143,14 @@ export function createRenderer(canvas) {
     ctx.fill();
     const excite = state.crowd;
     for (const dot of crowd) {
+      // The crowd is alive even between goals: a gentle sway, then a jump when a
+      // goal goes in.
       const jump = excite > 0.05 ? Math.abs(Math.sin(now / 130 + dot.phase)) * excite * 9 : 0;
+      const sway = Math.sin(now / 750 + dot.phase) * 1.6;
       ctx.fillStyle = dot.color;
       ctx.globalAlpha = 0.85;
       ctx.beginPath();
-      ctx.arc(dot.x, dot.y - jump, 3.4, 0, Math.PI * 2);
+      ctx.arc(dot.x, dot.y - jump + sway, 3.4, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -259,7 +263,7 @@ export function createRenderer(canvas) {
       }
       ctx.stroke();
     }
-    if (GROUND.id === 0 || GROUND.id === 1) {
+    if (GROUND.floodlit) {
       for (const gx of [FIELD.left + 30, FIELD.right - 30]) {
         const glow = ctx.createRadialGradient(gx, FIELD.top - 10, 8, gx, FIELD.top - 10, 220);
         glow.addColorStop(0, 'rgba(255, 244, 200, 0.10)');
@@ -725,7 +729,74 @@ export function createRenderer(canvas) {
     ctx.fillText(cup.over ? 'Press Space to return to the title' : 'Press Space for your next tie', FIELD.width / 2, 620);
   }
 
-  function drawTitle(best, cupRecord) {
+  /** The Monsoon League table: twelve clubs, live after every round. */
+  function drawTableScreen(league, message) {
+    ctx.fillStyle = 'rgba(6, 16, 11, 0.82)';
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = 'bold 44px system-ui, sans-serif';
+    ctx.fillText('MONSOON LEAGUE', FIELD.width / 2, 84);
+    const table = league.table();
+    const headline = league.champion !== null
+      ? `${CLUBS[league.champion].name} win the Monsoon League!`
+      : message || '';
+    if (headline) {
+      ctx.fillStyle = PALETTE.text;
+      ctx.font = 'bold 22px system-ui, sans-serif';
+      ctx.fillText(headline, FIELD.width / 2, 126);
+    }
+    const x0 = 250;
+    const w = 780;
+    const y0 = 158;
+    const rowH = 34;
+    // Header.
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillStyle = PALETTE.muted;
+    ctx.textAlign = 'left';
+    ctx.fillText('POS', x0 + 14, y0 + 12);
+    ctx.fillText('CLUB', x0 + 62, y0 + 12);
+    ctx.textAlign = 'right';
+    for (const [label, x] of [['P', 640], ['W', 690], ['D', 740], ['L', 790], ['GF', 845], ['GA', 895], ['GD', 950], ['PTS', 1010]]) {
+      ctx.fillText(label, x, y0 + 12);
+    }
+    table.forEach((row, i) => {
+      const y = y0 + 26 + i * rowH;
+      const isYours = row.id === league.playerClubId;
+      const isChampion = league.over && i === 0;
+      ctx.fillStyle = isYours ? 'rgba(242, 201, 76, 0.16)' : i % 2 === 0 ? PALETTE.panel : 'rgba(10, 26, 18, 0.6)';
+      roundRect(ctx, x0, y, w, rowH - 4, 8);
+      ctx.fill();
+      if (isYours) {
+        ctx.strokeStyle = PALETTE.gold;
+        ctx.lineWidth = 2;
+        roundRect(ctx, x0, y, w, rowH - 4, 8);
+        ctx.stroke();
+      }
+      const club = CLUBS[row.id];
+      ctx.font = isYours ? 'bold 18px system-ui, sans-serif' : '18px system-ui, sans-serif';
+      ctx.fillStyle = isChampion ? PALETTE.gold : isYours ? PALETTE.gold : PALETTE.text;
+      ctx.textAlign = 'left';
+      ctx.fillText(String(i + 1), x0 + 14, y + (rowH - 4) / 2);
+      ctx.fillText(club.name, x0 + 62, y + (rowH - 4) / 2);
+      ctx.fillStyle = isYours ? PALETTE.gold : PALETTE.text;
+      ctx.textAlign = 'right';
+      const gd = row.gf - row.ga;
+      const values = [row.played, row.won, row.drawn, row.lost, row.gf, row.ga, gd > 0 ? `+${gd}` : String(gd), row.pts];
+      const xs = [640, 690, 740, 790, 845, 895, 950, 1010];
+      values.forEach((value, j) => {
+        ctx.font = j === 7 ? 'bold 18px system-ui, sans-serif' : ctx.font;
+        ctx.fillText(String(value), xs[j], y + (rowH - 4) / 2);
+      });
+    });
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(league.over ? 'Press Space to return to the title' : 'Press Space for your next league match', FIELD.width / 2, 636);
+  }
+
+  function drawTitle(best, cupRecord, leagueRecord) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = PALETTE.gold;
@@ -736,11 +807,11 @@ export function createRenderer(canvas) {
     ctx.fillText('SOCCER', FIELD.width / 2, 184);
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '19px system-ui, sans-serif';
-    ctx.fillText('The harbour wind turns every ten minutes and bends', FIELD.width / 2, 232);
+    ctx.fillText('The harbour wind turns every 30 seconds and bends', FIELD.width / 2, 232);
     ctx.fillText('every shot, pass and cross — read the flag, ride the gale.', FIELD.width / 2, 260);
     ctx.fillStyle = PALETTE.text;
     ctx.font = '20px system-ui, sans-serif';
-    ctx.fillText('8 harbour clubs  ·  40 players  ·  4 floodlit grounds  ·  3 modes', FIELD.width / 2, 306);
+    ctx.fillText('12 harbour clubs  ·  60 players  ·  6 grounds  ·  4 modes', FIELD.width / 2, 306);
     ctx.fillText('You play the gold-ringed player.  Space shoots, X passes,', FIELD.width / 2, 344);
     ctx.fillText('Shift sprints, and a click passes toward where you point.', FIELD.width / 2, 374);
     ctx.fillStyle = PALETTE.gold;
@@ -755,6 +826,11 @@ export function createRenderer(canvas) {
       ctx.fillStyle = PALETTE.muted;
       ctx.font = '16px system-ui, sans-serif';
       ctx.fillText(cupRecord, FIELD.width / 2, 506);
+    }
+    if (leagueRecord) {
+      ctx.fillStyle = PALETTE.muted;
+      ctx.font = '16px system-ui, sans-serif';
+      ctx.fillText(leagueRecord, FIELD.width / 2, 534);
     }
   }
 
@@ -775,7 +851,7 @@ export function createRenderer(canvas) {
     if (state.shootout) {
       lines.push(`Shootout: ${TEAMS[0].short} ${state.shootout.homeScore} – ${state.shootout.awayScore} ${TEAMS[1].short}`);
     }
-    drawPanel('FULL TIME', lines, state.mode === 'cup' ? 'Press Enter to see the Monsoon Cup bracket' : 'Press Enter to play again');
+    drawPanel('FULL TIME', lines, state.mode === 'cup' ? 'Press Enter to see the Monsoon Cup bracket' : state.mode === 'league' ? 'Press Enter to see the league table' : 'Press Enter to play again');
   }
 
   /** The penalty shootout overlay: the score, the kick in progress, the aim crosshair. */
@@ -841,19 +917,21 @@ export function createRenderer(canvas) {
     drawPitch();
     drawGoals();
     drawCornerFlags(state, now);
-    // The bracket is a board, not a match: no players, ball or rain behind it.
-    const showMatch = screen !== SCREEN_BRACKET;
+    // The bracket and the table are boards, not matches: no players, ball or rain behind them.
+    const showMatch = screen !== SCREEN_BRACKET && screen !== SCREEN_TABLE;
     if (showMatch) drawWeather(state, now);
     if (showMatch) drawPlayers(state, now);
     if (showMatch) drawBall(state);
     if (state.phase === PHASE_GOAL) drawConfetti(state);
     if (screen === SCREEN_TITLE) {
-      drawTitle(best, extra.cupRecord);
+      drawTitle(best, extra.cupRecord, extra.leagueRecord);
     } else if (screen === SCREEN_MODE || screen === SCREEN_TEAM || screen === SCREEN_GROUND) {
       const menu = extra.menu ?? { title: '', rows: [], selected: 0 };
       drawMenu(menu.title, menu.subtitle, menu.rows, menu.selected, menu.footnote);
     } else if (screen === SCREEN_BRACKET) {
       if (extra.cup) drawBracketScreen(extra.cup, extra.cupMessage);
+    } else if (screen === SCREEN_TABLE) {
+      if (extra.league) drawTableScreen(extra.league, extra.leagueMessage);
     } else {
       drawScoreboard(world, screen);
       if (screen === SCREEN_PLAY) drawTicker(state);

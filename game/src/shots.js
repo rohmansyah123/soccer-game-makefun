@@ -1,4 +1,4 @@
-// The screenshot scenes behind ?shot=start|play|goal|end|cover|cup. Each one plays the
+// The screenshot scenes behind ?shot=start|play|goal|end|cover|cup|league. Each one plays the
 // real rules forward from a fresh world for a fixed number of steps, steered by the same
 // autopilot a player would use (chase the ball, pass when pressed, shoot in range), so the
 // frame is what a real match looks like and the same seed always gives the same frame. No
@@ -10,7 +10,8 @@
 import { MATCH_SECONDS, STEP } from './config.js';
 import { EVENT_FULLTIME, EVENT_GOAL, PHASE_FULLTIME, PHASE_GOAL } from './world.js';
 import { createCup } from './cup.js';
-import { SCREEN_BRACKET, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createLeague } from './league.js';
+import { SCREEN_BRACKET, SCREEN_OVER, SCREEN_PLAY, SCREEN_TABLE, SCREEN_TITLE } from './render.js';
 
 const SAMPLE = STEP;
 const START_SECONDS = 1.5;
@@ -77,6 +78,20 @@ export function stageShot(name, world) {
     world.setWind(0, 3);
     for (let index = 0; index < PLAY_SECONDS / SAMPLE; index += 1) stepAutopilot(world);
     return { screen: SCREEN_PLAY, best: '' };
+  }
+  if (name === 'league') {
+    // The table: the player's first league round won 2–0, the rest of the round
+    // simulated — twelve clubs, a live table, your club's row in gold.
+    const league = createLeague(0, world.state.random);
+    const current = league.current;
+    if (current) {
+      const fixture = current.fixture;
+      const homeScore = fixture.home === 0 ? 2 : 0;
+      const awayScore = fixture.home === 0 ? 0 : 2;
+      league.recordMatch(current.roundIndex, homeScore, awayScore);
+    }
+    world.reset();
+    return { screen: SCREEN_TABLE, best: '', league };
   }
   if (name === 'cup') {
     // The bracket: the player's quarter-final won 2–1, the other ties simulated.

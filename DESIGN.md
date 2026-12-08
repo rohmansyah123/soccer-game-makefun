@@ -31,6 +31,25 @@ simulation's second player:
 4. **Adapt** when it turns mid-attack: a 30-second window is long enough to plan a move
    and short enough that the plan has to change.
 
+## v4 additions
+
+- **Monsoon League.** A 12-club league over a 5-round short season: every club
+  plays once per round, the player's fixture is played for real and the other
+  five fixtures of the round are simulated, and the table is live after every
+  round — points, then goal difference, then goals scored. Draws stand; there
+  are no shootouts in the league. The table screen shows all twelve clubs with
+  the player's row in gold, and the champion is crowned after round 5.
+- **12 clubs, 60 players, 6 grounds.** Four new harbour clubs — Storm Surge FC,
+  Coral Bay United, Dockside Athletic, Typhoon City — each with five named
+  players and its own kit. Two new grounds: Typhoon Night (rain, floodlit) and
+  Coral Dawn (first light over the bay).
+- **Rain you can feel.** On a wet pitch the ball keeps rolling almost twice as
+  far — a heavy touch runs away, a through ball skids long — and everyone runs
+  a touch slower underfoot. Rain still slants with the wind, and the floodlight
+  glow now follows each ground's own floodlights.
+- **A living crowd.** The stands sway gently even between goals, then jump when
+  one goes in.
+
 ## v3 additions
 
 - **Named players.** Every player carries a first name above their head, so the 40
